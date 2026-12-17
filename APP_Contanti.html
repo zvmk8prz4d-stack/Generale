@@ -62,6 +62,16 @@
       font-family: 'DM Mono', monospace;
     }
 
+    /* ─── CHIAVE (17/12/2026) ─── */
+    .btn-chiave {
+      position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      font-size: 16px; padding: 6px 10px; cursor: pointer;
+    }
+    #chiaveBox { display: none; margin: 14px 16px 0; }
+    #chiaveBox.visibile { display: block; }
+    #chiaveBox p { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+
     /* ─── TABS ─── */
     .tabs {
       display: flex;
@@ -446,7 +456,18 @@
 <header>
   <h1>💰 Cassa Contanti</h1>
   <p>Registro movimenti contanti</p>
+  <button type="button" class="btn-chiave" onclick="mostraChiave(true)" aria-label="Chiave">🔑</button>
 </header>
+
+<div id="chiaveBox" class="card">
+  <p>Incolla la chiave dell'app. Resta salvata solo su questo dispositivo.</p>
+  <div class="field">
+    <label for="chiaveInput">Chiave</label>
+    <input type="password" id="chiaveInput" autocomplete="off" autocapitalize="off" spellcheck="false">
+  </div>
+  <button type="button" class="btn btn-primary" onclick="salvaChiave()">Salva chiave</button>
+  <div id="statusChiave" class="status"></div>
+</div>
 
 <div class="tabs">
   <button class="tab-btn active" onclick="switchTab('insert', this)">➕ Inserisci</button>
@@ -528,7 +549,52 @@
 </div>
 
 <script>
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzRXBsvTyHFFF3kXOFvA_-MaGGHNwzEupM7rWBnl2Z8CuXzRyTfODl5tAAl2rq0UDzI7Q/exec';
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxD3z3u_SeGHtYo2S5QgUUUhCkv5erX7SO6042g40ZVv50czsu9JKtRXXVChJ146XtF/exec';
+
+// ── Chiave (17/12/2026): salvata solo su questo dispositivo, mandata a ogni chiamata ──
+const CHIAVE_KEY = 'cassaContanti.chiave';
+function leggiChiave() { try { return localStorage.getItem(CHIAVE_KEY) || ''; } catch (_) { return ''; } }
+function mostraChiave(si) {
+  document.getElementById('chiaveBox').classList.toggle('visibile', !!si);
+  if (si) document.getElementById('chiaveInput').focus();
+}
+async function salvaChiave() {
+  const v = document.getElementById('chiaveInput').value.trim();
+  if (!v) return setStatus('statusChiave', 'Incolla la chiave.', 'err');
+  localStorage.setItem(CHIAVE_KEY, v);
+  document.getElementById('chiaveInput').value = '';
+  setStatus('statusChiave', '⏳ Controllo...', 'loading');
+  try {
+    await chiama('checkDate', { date: '01/01/1900' });
+    setStatus('statusChiave', '✓ Chiave giusta, salvata.', 'ok');
+    setTimeout(() => mostraChiave(false), 1200);
+  } catch (err) {
+    setStatus('statusChiave', '✗ ' + err.message, 'err');
+  }
+}
+
+// Tutte le chiamate allo script: POST in text/plain (niente richiesta preliminare),
+// la chiave nel corpo, mai nell'indirizzo. Errore se lo script rifiuta.
+async function chiama(action, dati) {
+  const chiave = leggiChiave();
+  if (!chiave) { mostraChiave(true); throw new Error('Manca la chiave: tocca 🔑.'); }
+  const res = await fetch(SCRIPT_URL, {
+    method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify(Object.assign({ action, chiave }, dati || {}))
+  });
+  const j = await res.json();
+  if (!j || j.ok !== true) {
+    if (j && j.error === 'chiave') { mostraChiave(true); throw new Error('Chiave sbagliata: tocca 🔑.'); }
+    throw new Error('Lo script ha risposto: ' + ((j && j.error) || 'errore'));
+  }
+  return j;
+}
+
+// Testi che arrivano dal foglio: sempre come testo, mai come codice della pagina.
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
 const CATEGORIE_MAP = {
   "Abbigliamento":"SPESE VARIE","Affitti attivi":"AFFITTO - MUTUO - STIPENDIO",
@@ -569,6 +635,7 @@ const CATEGORIE_MAP = {
 // INIT
 // ──────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+  if (!leggiChiave()) mostraChiave(true); // prima di tutto: non dipende dal resto dell'avvio
   const today = new Date();
   document.getElementById('data').valueAsDate = today;
   document.getElementById('searchDate').valueAsDate = today;
@@ -614,15 +681,6 @@ function dateToISO(ddmmyyyy) {
   return `${p[2]}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}`;
 }
 
-// Costruisce l'URL di lettura con un parametro sempre diverso: impedisce
-// al browser e alla cache di Google di restituire una copia vecchia.
-function readUrl(query) {
-  return SCRIPT_URL + '?' + query + '&_ts=' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-}
-
-// Solo 'cache: no-store': niente header aggiuntivi, altrimenti il browser
-// farebbe una richiesta preliminare che Apps Script non sa gestire.
-const NO_CACHE = { cache: 'no-store' };
 
 function setStatus(id, msg, type) {
   const el = document.getElementById(id);
@@ -646,7 +704,7 @@ function formatAmount(v) {
 
 function buildTipoSelect(selected) {
   return Object.keys(CATEGORIE_MAP).sort()
-    .map(k => `<option value="${k}"${k===selected?' selected':''}>${k}</option>`)
+    .map(k => `<option value="${esc(k)}"${k===selected?' selected':''}>${esc(k)}</option>`)
     .join('');
 }
 
@@ -664,18 +722,20 @@ async function handleInsert(e) {
   const fmtDate = formatDate(dateObj);
 
   try {
-    const r = await fetch(readUrl('checkDate=' + encodeURIComponent(fmtDate)), NO_CACHE);
-    const j = await r.json();
+    const j = await chiama('checkDate', { date: fmtDate });
     if (j.exists) {
       const ok = confirm(`Esistono già dati per il ${fmtDate}.\nProcedere con nuovo inserimento?`);
       if (!ok) { btn.disabled=false; setStatus('statusInsert','',''); return; }
     }
-  } catch(_) {}
+  } catch(err) {
+    setStatus('statusInsert', '✗ ' + err.message, 'err');
+    btn.disabled = false;
+    return;
+  }
 
   setStatus('statusInsert', '⏳ Invio in corso...', 'loading');
 
   const payload = {
-    action: 'append',
     data:   fmtDate,
     anno:   dateObj.getFullYear(),
     mese:   dateObj.getMonth()+1,
@@ -688,15 +748,15 @@ async function handleInsert(e) {
   };
 
   try {
-    await fetch(SCRIPT_URL, { method:'POST', body:JSON.stringify(payload), headers:{'Content-Type':'text/plain'} });
+    await chiama('append', payload);
     setStatus('statusInsert', '✓ Registrazione aggiunta correttamente.', 'ok');
     document.getElementById('valore').value = '';
     document.getElementById('note').value = '';
     document.getElementById('tipologia').selectedIndex = 0;
     document.getElementById('macroTipo').value = '';
     document.getElementById('rimborsabile').checked = false;
-  } catch(_) {
-    setStatus('statusInsert', '✗ Errore di connessione. Riprova.', 'err');
+  } catch(err) {
+    setStatus('statusInsert', '✗ ' + err.message, 'err');
   }
   btn.disabled = false;
 }
@@ -713,8 +773,7 @@ async function searchByDate() {
   setStatus('statusSearch', '⏳ Ricerca in corso...', 'loading');
 
   try {
-    const res = await fetch(readUrl('fetchDate=' + encodeURIComponent(fmtDate)), NO_CACHE);
-    const json = await res.json();
+    const json = await chiama('fetchDate', { date: fmtDate });
     setStatus('statusSearch', '', '');
 
     if (json.records && json.records.length > 0) {
@@ -723,7 +782,7 @@ async function searchByDate() {
       resultsDiv.innerHTML = '<div class="empty-state"><span>🔍</span>Nessuna registrazione per questa data.</div>';
     }
   } catch(err) {
-    setStatus('statusSearch', '✗ Errore. Verifica che lo script sia re-deployato.', 'err');
+    setStatus('statusSearch', '✗ ' + err.message, 'err');
   }
 }
 
@@ -739,8 +798,7 @@ async function loadAllRecords() {
   setStatus('statusManage', '⏳ Caricamento registrazioni...', 'loading');
 
   try {
-    const res = await fetch(readUrl('action=fetchAll'), NO_CACHE);
-    const records = await res.json();
+    const records = (await chiama('fetchAll')).records;
     setStatus('statusManage', '', '');
 
     if (!records || records.length === 0) {
@@ -767,7 +825,7 @@ async function loadAllRecords() {
     refreshBulkState();
     setStatus('statusManage', `✓ ${records.length} registrazioni caricate.`, 'ok');
   } catch(err) {
-    setStatus('statusManage', '✗ Errore caricamento. Verifica deploy script.', 'err');
+    setStatus('statusManage', '✗ ' + err.message, 'err');
   }
 }
 
@@ -783,7 +841,8 @@ function monthLabel(mm, yyyy) {
 function buildCard(rec, ctx) {
   const card = document.createElement('div');
   card.className = 'record-card';
-  card.id = `card-${rec.rowIndex}`;
+  const riga = parseInt(rec.rowIndex, 10) || 0;
+  card.id = `card-${riga}`;
   card.dataset.rec = JSON.stringify(rec);
   card.dataset.ctx = ctx;
 
@@ -792,27 +851,27 @@ function buildCard(rec, ctx) {
   const rimbTag = rec.rimborsabile === 'X'
     ? '<span class="tag tag-rimb">730</span>' : '';
   const macroTag = rec.macroTipo
-    ? `<span class="tag tag-macro">${rec.macroTipo}</span>` : '';
+    ? `<span class="tag tag-macro">${esc(rec.macroTipo)}</span>` : '';
 
   // Checkbox di selezione solo nella tab Gestione
   const selectBox = ctx === 'manage'
-    ? `<div class="record-select"><input type="checkbox" class="rec-check" value="${rec.rowIndex}" onchange="onRecCheck(this)"></div>`
+    ? `<div class="record-select"><input type="checkbox" class="rec-check" value="${riga}" onchange="onRecCheck(this)"></div>`
     : '';
 
   card.innerHTML = `
     <div class="record-header">
       ${selectBox}
       <div class="record-meta">
-        <div class="record-date">${rec.data}</div>
-        <div class="record-tipo">${rec.tipologia || '—'}</div>
-        <div class="record-note">${rec.note || ''}</div>
+        <div class="record-date">${esc(rec.data)}</div>
+        <div class="record-tipo">${esc(rec.tipologia || '—')}</div>
+        <div class="record-note">${esc(rec.note || '')}</div>
         <div class="record-tags">${macroTag}${rimbTag}</div>
       </div>
-      <div class="record-amount ${cls}">${amt}</div>
+      <div class="record-amount ${cls}">${esc(amt)}</div>
     </div>
     <div class="record-actions">
-      <button class="btn-sm btn-edit" onclick="openEdit(${rec.rowIndex})">✎ Modifica</button>
-      <button class="btn-sm btn-del"  onclick="deleteRec(${rec.rowIndex}, '${ctx}')">✕ Elimina</button>
+      <button class="btn-sm btn-edit" onclick="openEdit(${riga})">✎ Modifica</button>
+      <button class="btn-sm btn-del"  onclick="deleteRec(${riga}, '${ctx === 'search' ? 'search' : 'manage'}')">✕ Elimina</button>
     </div>`;
 
   return card;
@@ -835,7 +894,7 @@ function openEdit(rowIndex) {
   form.innerHTML = `
     <div class="field">
       <label>Data</label>
-      <input type="date" id="ei-data" value="${dateToISO(rec.data)}">
+      <input type="date" id="ei-data" value="${esc(dateToISO(rec.data))}">
     </div>
     <div class="field">
       <label>Tipologia</label>
@@ -845,15 +904,15 @@ function openEdit(rowIndex) {
     </div>
     <div class="field">
       <label>Macro Tipo</label>
-      <input type="text" id="ei-macro" readonly value="${rec.macroTipo || CATEGORIE_MAP[rec.tipologia] || ''}">
+      <input type="text" id="ei-macro" readonly value="${esc(rec.macroTipo || CATEGORIE_MAP[rec.tipologia] || '')}">
     </div>
     <div class="field">
       <label>Valore (€)</label>
-      <input type="number" step="0.01" id="ei-valore" value="${String(rec.valore).replace(',','.')}">
+      <input type="number" step="0.01" id="ei-valore" value="${esc(String(rec.valore).replace(',','.'))}">
     </div>
     <div class="field">
       <label>Note</label>
-      <input type="text" id="ei-note" value="${(rec.note||'').replace(/"/g,'&quot;')}">
+      <input type="text" id="ei-note" value="${esc(rec.note || '')}">
     </div>
     <div class="field">
       <div class="checkbox-row" onclick="document.getElementById('ei-rimb').click(); event.stopPropagation();">
@@ -885,14 +944,11 @@ async function submitEdit(rowIndex) {
   if (btn) { btn.textContent = '⏳'; btn.disabled = true; }
 
   try {
-    await fetch(SCRIPT_URL, {
-      method:'POST', headers:{'Content-Type':'text/plain'},
-      body: JSON.stringify({
-        action:'update', rowIndex,
-        data:fd, anno:d.getFullYear(), mese:d.getMonth()+1,
-        tipologia, macroTipo, valore,
-        rimborsabile, cartaCredito:'', note
-      })
+    await chiama('update', {
+      rowIndex,
+      data:fd, anno:d.getFullYear(), mese:d.getMonth()+1,
+      tipologia, macroTipo, valore,
+      rimborsabile, cartaCredito:'', note
     });
 
     document.getElementById('edit-inline').remove();
@@ -905,8 +961,8 @@ async function submitEdit(rowIndex) {
       card.replaceWith(newCard);
       refreshBulkState();
     }
-  } catch(_) {
-    alert('Errore durante il salvataggio. Riprova.');
+  } catch(err) {
+    alert('Errore durante il salvataggio: ' + err.message);
     if (btn) { btn.textContent = '✓ Salva'; btn.disabled = false; }
   }
 }
@@ -918,16 +974,13 @@ async function deleteRec(rowIndex, ctx) {
   if (!confirm('Confermi eliminazione?\nOperazione irreversibile.')) return;
 
   try {
-    await fetch(SCRIPT_URL, {
-      method:'POST', headers:{'Content-Type':'text/plain'},
-      body: JSON.stringify({action:'delete', rowIndex})
-    });
+    await chiama('delete', { rowIndex });
     document.getElementById('card-' + rowIndex)?.remove();
     document.getElementById('edit-inline')?.remove();
     if (ctx === 'search') searchByDate();
     else refreshBulkState();
-  } catch(_) {
-    alert('Errore durante l\'eliminazione.');
+  } catch(err) {
+    alert('Errore durante l\'eliminazione: ' + err.message);
   }
 }
 
@@ -981,17 +1034,13 @@ async function deleteSelected() {
   setStatus('statusManage', '⏳ Eliminazione in corso...', 'loading');
 
   try {
-    await fetch(SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify({ action: 'deleteMultiple', rowIndexes: rows })
-    });
+    await chiama('deleteMultiple', { rowIndexes: rows });
     document.getElementById('edit-inline')?.remove();
     // Ricarico: dopo la cancellazione i numeri di riga a valle sono cambiati
     await loadAllRecords();
     setStatus('statusManage', `✓ ${rows.length} ${plurale} eliminate.`, 'ok');
-  } catch(_) {
-    setStatus('statusManage', '✗ Errore durante l\'eliminazione.', 'err');
+  } catch(err) {
+    setStatus('statusManage', '✗ ' + err.message, 'err');
     refreshBulkState();
   }
 }
