@@ -113,6 +113,7 @@
 </div></header>
 
 <div class="wrap">
+  <div id="trasloco" style="max-width:680px;margin:10px auto 0;padding:12px 14px;border-radius:12px;background:#3a2a10;border:1px solid var(--amber);font-size:14px;font-weight:600">Trasloco: mando i dati al mini PC…</div>
   <div class="daterow"><label for="dt">Data</label><input type="date" id="dt"></div>
   <div class="tabs" id="tabs"></div>
   <div id="panels"></div>
@@ -429,6 +430,18 @@ function buildXlsx(sheets){
 
 // avvio: ripristina i dati salvati
 loadState();
+
+// TRASLOCO (17/12/2026, temporaneo): manda esercizi aggiunti e allenamento in corso al mini PC
+(async()=>{const b=document.getElementById('trasloco');let extra={},state=null;
+  try{extra=JSON.parse(localStorage.getItem(EXTRA_KEY))||{}}catch(e){}try{state=JSON.parse(localStorage.getItem(STATE_KEY))}catch(e){}
+  const conto=KEYS.map(k=>k+' '+((extra[k]||[]).length)).join(' · ');
+  try{const r=await fetch('https://serverclaude.tailec8d3b.ts.net:10008/trasloco/palestra',{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({extra,state})});
+    const j=await r.json();if(!j.ok)throw new Error(j.errore||'');
+    if(j.ignorato){b.textContent='Questa copia della Palestra è vuota: il mini PC tiene i dati mandati prima. La Palestra vera è quella dell\'icona della Home.';return}
+    b.style.background='#163a2c';b.style.borderColor='var(--ok)';
+    b.textContent='Mandati al mini PC: esercizi aggiunti — '+conto+(state?' · allenamento in corso':' · nessun allenamento in corso')+'. Puoi chiudere.';
+  }catch(e){b.style.background='#3a1414';b.style.borderColor='var(--warn)';b.textContent='Trasloco non riuscito: Tailscale acceso sul telefono? Riapri l\'app. ('+conto+')';}
+})();
 </script>
 </body>
 </html>
