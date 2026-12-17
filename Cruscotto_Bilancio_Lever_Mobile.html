@@ -218,7 +218,7 @@
           <div class="chips" id="chAnno"></div>
         </div>
         <div class="frow">
-          <label class="lab">Mese</label>
+          <label class="lab">Mese <span style="font-weight:400;opacity:.7;text-transform:none;letter-spacing:0">· per un intervallo tocca il primo e l'ultimo</span></label>
           <div class="chips" id="chMese"></div>
         </div>
         <div class="frow tgrow">
@@ -573,10 +573,15 @@ function buildChips(elId, values, stateSet, label){
     c.classList.toggle("on", stateSet.has(v));
     c.addEventListener("click",()=>{
       if(elId==="chMese"){
-        // un tocco = solo quel mese; ritocco sull'unico acceso = mesi di default
+        // un tocco = solo quel mese; con un solo mese acceso, tocco su un altro = intervallo fra i due;
+        // ritocco sull'unico acceso = mesi di default
         const solo = stateSet.size===1 && stateSet.has(v);
         const def = defaultMesi(state.anni.size===1?[...state.anni][0]:null);
-        setChips("chMese", stateSet, solo ? def : [v]);
+        let nuovi=[v];
+        if(solo) nuovi=def;
+        else if(stateSet.size===1){ const a=[...stateSet][0], lo=Math.min(a,v), hi=Math.max(a,v);
+          nuovi=values.filter(m=>m>=lo&&m<=hi); }
+        setChips("chMese", stateSet, nuovi);
       } else {
         if(stateSet.has(v)) stateSet.delete(v); else stateSet.add(v);
         c.classList.toggle("on");
